@@ -8,6 +8,10 @@ cross-checked against the lecture slides. It was built for my own MSc lectures; 
 contains the code only, not the lecture material. The UI, documentation and code comments are in
 Chinese.
 
+<p align="center"><img src="docs/notes-page.png" width="760" alt="Generated notes page: navigation for key points, structured notes, bilingual sentences, glossary, mind map, review questions and to-dos"></p>
+
+*A generated notes page, rendered offline from the built-in sample (`node make-notes.js --mock`); no real lecture content.*
+
 ## Pipeline
 
 ```
