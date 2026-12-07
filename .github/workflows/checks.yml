@@ -1,0 +1,41 @@
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  offline-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      # all offline: no recordings, no whisper model, no LLM key
+      - name: Install ffmpeg (the chunking test cuts a generated tone into 60 s pieces)
+        run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+      - name: Long-audio chunking self-test
+        run: node _test-chunk.js
+      - name: User guide and manual checks
+        run: node _verify-guide.js
+      - name: Windows launchers (ASCII, CRLF, referenced scripts exist)
+        run: node _verify-launchers.js
+      - name: Render the built-in sample notes
+        run: node make-notes.js --mock
+      - name: Check the rendered notes page
+        run: node _verify-output.js
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: python -m pip install "ruff>=0.17,<0.18"
+      - run: ruff check .
