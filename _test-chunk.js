@@ -65,6 +65,7 @@ chk(M.parseSrt(M.srtOf([], 0, 1)).length === 0,
 const TMP = path.join(os.tmpdir(), 'test-chunk-' + Date.now());
 fs.mkdirSync(TMP, { recursive: true });
 const ffmpeg = M.findFfmpeg();
+if (!ffmpeg) { console.log('[X] 找不到 ffmpeg：这一节要真跑一次切段。Windows 先运行 安装Whisper.cmd，其他系统装好 ffmpeg 并放进 PATH'); process.exit(1); }
 const wav = path.join(TMP, 'tone.wav');
 M.run(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=150',
   '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', wav], 'ffmpeg');
