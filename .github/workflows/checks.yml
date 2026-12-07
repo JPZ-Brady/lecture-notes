@@ -29,3 +29,13 @@ jobs:
         run: node make-notes.js --mock
       - name: Check the rendered notes page
         run: node _verify-output.js
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: python -m pip install "ruff>=0.17,<0.18"
+      - run: ruff check .
