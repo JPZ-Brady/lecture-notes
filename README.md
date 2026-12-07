@@ -2,6 +2,8 @@
 
 English | [中文](README.zh-CN.md)
 
+[![checks](https://github.com/JPZ-Brady/lecture-notes/actions/workflows/checks.yml/badge.svg)](https://github.com/JPZ-Brady/lecture-notes/actions/workflows/checks.yml)
+
 An offline pipeline that turns English lecture recordings into structured Chinese study material:
 transcript, bilingual summary, notes, glossary, mind map, Q&A cards and to-do items, all
 cross-checked against the lecture slides. It was built for my own MSc lectures; this repository
@@ -41,8 +43,11 @@ slides (.pdf/.pptx) ──► import-slides.js / read-slides.js ──┤  check
 - `*.cmd`: one-click launchers for Windows.
 - `sync-fsrs.js`: writes the generated cards to `../English Learning/notes-cards.js`, so the two
   projects are expected to sit side by side under those folder names.
-- `_test-chunk.js`, `_verify-*.js`: tests and output checks. Some of them validate generated
-  output and therefore need your own data.
+- `_test-chunk.js`, `_verify-*.js`: tests and output checks. CI runs the ones that need no private
+  data on every pull request: the long-audio chunking self-test, the user-guide and launcher
+  checks, and the 41 structure checks on a notes page rendered from the built-in sample
+  (`make-notes.js --mock`). `_verify-slides.js` and `_verify-transcript.js` need your own slides
+  and transcripts.
 
 ## Quick start
 

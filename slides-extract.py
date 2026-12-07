@@ -38,7 +38,7 @@ def title_of(text):
     """每页第一行通常就是幻灯片标题（Beamer 尤其如此）。
     frame title 折行时，**只有首行看起来没写完**才把下一行并进来——
     否则会把标题和第一条 bullet 粘在一起（这个坑踩过一次）。"""
-    lines = [l.strip() for l in (text or "").split("\n") if len(l.strip()) >= 2]
+    lines = [line.strip() for line in (text or "").split("\n") if len(line.strip()) >= 2]
     if not lines:
         return ""
     t = lines[0]

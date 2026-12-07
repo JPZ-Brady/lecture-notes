@@ -66,7 +66,7 @@ def main():
     try:
         import sherpa_onnx
     except ImportError:
-        raise SystemExit('未安装 sherpa-onnx：请运行 python -m pip install sherpa-onnx')
+        raise SystemExit('未安装 sherpa-onnx：请运行 python -m pip install sherpa-onnx') from None
 
     seg_model = ensure_segmentation()
     if not os.path.exists(EMB):

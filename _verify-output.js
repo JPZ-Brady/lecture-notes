@@ -15,7 +15,8 @@ const deep = (d, pre) => {
   });
   return out;
 };
-const list = deep(dir, "").sort((a, b) => b.t - a.t);
+// 新克隆的仓库还没有 笔记/：给一句能照着做的提示，而不是一段 ENOENT 堆栈
+const list = fs.existsSync(dir) ? deep(dir, "").sort((a, b) => b.t - a.t) : [];
 const isCurrent = (rel) => {
   try {
     const s = fs.readFileSync(path.join(dir, rel), 'utf8');
@@ -28,7 +29,7 @@ if (process.argv[2]) {
   p = path.resolve(__dirname, process.argv[2]);
   if (!fs.existsSync(p)) { console.log('[X] 找不到指定的笔记：' + p); process.exit(1); }
 } else {
-  if (!list.length) { console.log('[X] 笔记目录里没有 HTML'); process.exit(1); }
+  if (!list.length) { console.log('[X] 笔记目录里没有 HTML：先生成一份（离线样例：node make-notes.js --mock），或在命令后面指定 HTML 路径'); process.exit(1); }
   const cur = list.filter((x) => isCurrent(x.f))[0];
   if (!cur) console.log('（提示：笔记目录里没有"当前模板产出"的那份，退回最新的一份；旧的会报模板级失败）');
   p = path.join(dir, (cur || list[0]).f);
@@ -197,6 +198,8 @@ const checks = [
   (function () {
     const day = path.basename(path.dirname(p)), course = path.basename(path.dirname(path.dirname(p)));
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return ['四处一致（笔记/录音稿/音频/已处理 同一天同一个日期文件夹）', true, '非日期布局，跳过'];
+    // make-notes.js --mock 只生成笔记（没有录音、转写稿），所以离线样例不查这一项
+    if (course === '示例课程（离线测试）') return ['四处一致（笔记/录音稿/音频/已处理 同一天同一个日期文件夹）', true, '离线样例（--mock）只有笔记，跳过'];
     const root = path.dirname(path.dirname(path.dirname(path.dirname(p))));   // …\<工作目录>
     const spots = [
       ['笔记', path.join(root, '笔记', course, day)],
