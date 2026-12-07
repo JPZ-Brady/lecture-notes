@@ -17,6 +17,8 @@ jobs:
         with:
           node-version: "22"
       # all offline: no recordings, no whisper model, no LLM key
+      - name: Install ffmpeg (the chunking test cuts a generated tone into 60 s pieces)
+        run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
       - name: Long-audio chunking self-test
         run: node _test-chunk.js
       - name: User guide and manual checks
