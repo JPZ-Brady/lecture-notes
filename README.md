@@ -43,9 +43,9 @@ slides (.pdf/.pptx) ──► import-slides.js / read-slides.js ──┤  check
 - `*.cmd`: one-click launchers for Windows.
 - `sync-fsrs.js`: writes the generated cards to `../English Learning/notes-cards.js`, so the two
   projects are expected to sit side by side under those folder names.
-- `_test-chunk.js`, `_verify-*.js`: tests and output checks. CI runs the ones that need no private
-  data on every pull request: the long-audio chunking self-test, the user-guide and launcher
-  checks, and the 41 structure checks on a notes page rendered from the built-in sample
+- `_test-*.js`, `_verify-*.js`: tests and output checks. CI runs the ones that need no private
+  data on every pull request: the long-audio chunking self-test, a check that the offline sample
+  never reaches the study deck, the user-guide and launcher checks, and the 41 structure checks on a notes page rendered from the built-in sample
   (`make-notes.js --mock`). `_verify-slides.js` and `_verify-transcript.js` need your own slides
   and transcripts.
 
@@ -58,7 +58,7 @@ ggml model, and ffmpeg. Speaker diarization additionally needs Python and sherpa
 copy config.example.json config.json     # then point "model" at your ggml model
 $env:DEEPSEEK_API_KEY = "..."            # the LLM key (see below)
 node make-notes.js --check               # test the key and network
-node make-notes.js --mock                # render sample notes offline
+node make-notes.js --mock                # render sample notes offline (笔记\示例课程（离线测试）, never synced to the deck)
 node make-notes.js "录音稿\your-transcript.txt"
 ```
 

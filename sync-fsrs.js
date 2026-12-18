@@ -7,12 +7,16 @@
  * 用法：
  *   node sync-fsrs.js            扫描 笔记\*.json 全量重建（幂等）
  *   node sync-fsrs.js --dry      只统计不写文件
+ *
+ * 离线样例（make-notes.js --mock 生成的「示例课程（离线测试）」）只用来测渲染，不是真课，永远不进学习台。
  */
 'use strict';
 const fs = require('fs');
 const path = require('path');
 
 const NOTES_DIR = path.join(__dirname, '笔记');
+// 与 make-notes.js 的 MOCK_DATA.course 一致
+const MOCK_COURSE = '示例课程（离线测试）';
 const TARGET = path.join(__dirname, '..', 'English Learning', 'notes-cards.js');
 // 排除清单：由 选卡.cmd（pick-cards.js）写入。**必须**在这里生效——
 // 因为本脚本是全量重建，只靠 --no-sync 跳过一次的话，下次同步会把不想要的卡又加回来。
@@ -60,8 +64,10 @@ function findExamples(term, bilingual, limit) {
   return out;
 }
 
-function build() {
-  if (!fs.existsSync(NOTES_DIR)) throw new Error('找不到笔记目录：' + NOTES_DIR);
+function build(opts) {
+  // opts.notesDir 只给自测用（_test-mock-sync.js），平时就是 笔记 文件夹
+  const NOTES_DIR_ = (opts && opts.notesDir) || NOTES_DIR;
+  if (!fs.existsSync(NOTES_DIR_)) throw new Error('找不到笔记目录：' + NOTES_DIR_);
   // 递归收集文件（返回相对路径，用 / 分隔）
 function listFilesDeep(dir, match) {
   const out = [];
@@ -80,14 +86,14 @@ function listFilesDeep(dir, match) {
    否则新版里删掉的术语会从旧副本悄悄溜回词库（2026-10-14 实测：旧迎新周笔记的 "MSc Project" 一直在词库里）。
    注意与 _verify-output.js 的口径一致：它只认 课程\日期\ 这种正式目录。 */
 const isOldCopy = (rel) => rel.split('/').some((seg) => seg === '_备份' || /^重跑前/.test(seg));
-const allFiles = listFilesDeep(NOTES_DIR, /\.json$/);
-const files = allFiles.filter((f) => !isOldCopy(f)).map((f) => ({ f: f, t: fs.statSync(path.join(NOTES_DIR, f)).mtimeMs })).sort((a, b) => b.t - a.t); // 新的在前，重复时新版优先
+const allFiles = listFilesDeep(NOTES_DIR_, /\.json$/);
+const files = allFiles.filter((f) => !isOldCopy(f)).map((f) => ({ f: f, t: fs.statSync(path.join(NOTES_DIR_, f)).mtimeMs })).sort((a, b) => b.t - a.t); // 新的在前，重复时新版优先
 const skippedOld = allFiles.length - files.length;
 
   const terms = new Map(); // en -> card
   const qas = new Map();
   const excl = loadExclude();   // 注意别叫 ex：下面 findExamples 的返回值也叫 ex（同名会撞 TDZ）
-  let scanned = 0, termHits = 0, qaHits = 0, skippedTerm = 0, skippedQa = 0;
+  let scanned = 0, termHits = 0, qaHits = 0, skippedTerm = 0, skippedQa = 0, skippedMock = 0;
   /* 排除清单的 key 里含着「术语原文 / 问题原文」，所以**笔记一旦重新生成、措辞变了，老 key 就再也匹配不上**，
      用户取消过的卡会悄悄回到词库（2026-09-29 实测：DEMO1009M 重生成后 17 条问答排除里 15 条失效）。
      这里把「用上的 key」记下来，跑完对照清单报出失效条数 —— 静默等于骗人。 */
@@ -95,7 +101,8 @@ const skippedOld = allFiles.length - files.length;
 
   for (const item of files) {
     let j;
-    try { j = JSON.parse(fs.readFileSync(path.join(NOTES_DIR, item.f), 'utf8')); } catch (e) { continue; }
+    try { j = JSON.parse(fs.readFileSync(path.join(NOTES_DIR_, item.f), 'utf8')); } catch (e) { continue; }
+    if (j && j.course === MOCK_COURSE) { skippedMock++; continue; }   // 离线样例不是真课
     scanned++;
     const course = shortCourse(j.course || j.title);
     const cat = course;
@@ -154,14 +161,16 @@ const skippedOld = allFiles.length - files.length;
     staleTerm: (excl.terms ? Array.from(excl.terms).filter((k) => !usedTermKeys.has(k)) : []),
     staleQa: (excl.qa ? Array.from(excl.qa).filter((k) => !usedQaKeys.has(k)) : []),
     skippedOld: skippedOld,
+    skippedMock: skippedMock,
   };
 }
 
 function run(opts) {
   opts = opts || {};
-  const r = build();
+  const r = build(opts);
   const log = opts.quiet ? function () {} : console.log;
   log('扫描笔记        ：' + r.scanned + ' 份' + (r.skippedOld ? '（另有 ' + r.skippedOld + ' 份 _备份/重跑前 旧副本已跳过）' : ''));
+  if (r.skippedMock) log('离线样例        ：' + r.skippedMock + ' 份已跳过（--mock 生成，不进学习台）');
   log('生成术语卡      ：' + r.terms.length + ' 张' + (r.terms.length ? '（示例：' + r.terms.slice(0, 3).map(function (x) { return x.en; }).join(' / ') + '）' : ''));
   log('生成问答卡      ：' + r.qas.length + ' 张');
   const withEx = r.terms.filter(function (x) { return x.ex && x.ex.length; }).length;
@@ -183,7 +192,7 @@ function run(opts) {
 }
 
 module.exports = {
-  run: run, build: build, TARGET: TARGET, EXCLUDE: EXCLUDE,
+  run: run, build: build, TARGET: TARGET, EXCLUDE: EXCLUDE, MOCK_COURSE: MOCK_COURSE,
   termKey: termKey, qaKey: qaKey, loadExclude: loadExclude, shortCourse: shortCourse,
 };
 

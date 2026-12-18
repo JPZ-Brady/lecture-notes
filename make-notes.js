@@ -91,6 +91,9 @@ function parseArgs(argv) {
     }
     else if (!a.startsWith('--')) o.file = a;
   }
+  /* --mock 是离线渲染自测：样例卡片不该进学习台，所以自动等于 --no-sync。
+     （2026-12-18 审计：照 README 快速上手跑 --mock，会把样例卡写进 ../English Learning/notes-cards.js） */
+  if (o.mock) o.noSync = true;
   return o;
 }
 
@@ -3387,6 +3390,7 @@ module.exports = {
   existingCourseDir,
   loadTimetable, moduleLabel, slotLabel, semOfDate, matchesTimetable, inTeaching, timetableBlock, parseWhen, matchSlot, weekNoOf, weeksMatch, TIMETABLE,
   normalizeCnTime, cnNumToInt,
+  parseArgs,
 };
 
 if (require.main === module) {
