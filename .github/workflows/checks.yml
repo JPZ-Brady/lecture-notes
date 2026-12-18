@@ -25,6 +25,8 @@ jobs:
         run: node _verify-guide.js
       - name: Windows launchers (ASCII, CRLF, referenced scripts exist)
         run: node _verify-launchers.js
+      - name: Offline sample never reaches the study deck
+        run: node _test-mock-sync.js
       - name: Render the built-in sample notes
         run: node make-notes.js --mock
       - name: Check the rendered notes page

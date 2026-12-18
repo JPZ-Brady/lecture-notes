@@ -34,7 +34,7 @@
 - `weekly-review.js`、`similar-courses.js`、`md-view.js`：每周复习页、相关公开课链接、Markdown 预览。
 - `*.cmd`：Windows 下的一键启动脚本。
 - `sync-fsrs.js`：把生成的卡片写入 `../English Learning/notes-cards.js`，因此两个项目需要以这两个文件夹名并排存放。
-- `_test-chunk.js`、`_verify-*.js`：测试和输出检查。不需要私有数据的部分由 CI 在每个 PR 上运行：长音频分段自测、使用说明与启动器检查，以及对内置样例（`make-notes.js --mock`）渲染出的笔记页做的 41 项结构检查。`_verify-slides.js` 和 `_verify-transcript.js` 需要你自己的课件和字幕稿。
+- `_test-*.js`、`_verify-*.js`：测试和输出检查。不需要私有数据的部分由 CI 在每个 PR 上运行：长音频分段自测、离线样例不进学习台的自测、使用说明与启动器检查，以及对内置样例（`make-notes.js --mock`）渲染出的笔记页做的 41 项结构检查。`_verify-slides.js` 和 `_verify-transcript.js` 需要你自己的课件和字幕稿。
 
 ## 快速开始
 
@@ -44,7 +44,7 @@
 copy config.example.json config.json     # 然后把 "model" 改成你的 ggml 模型路径
 $env:DEEPSEEK_API_KEY = "..."            # 大模型的 Key（见下文）
 node make-notes.js --check               # 测试 Key 和网络
-node make-notes.js --mock                # 离线生成示例笔记
+node make-notes.js --mock                # 离线生成示例笔记（笔记\示例课程（离线测试），不会同步进学习台）
 node make-notes.js "录音稿\your-transcript.txt"
 ```
 
