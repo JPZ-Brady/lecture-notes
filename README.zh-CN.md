@@ -4,7 +4,7 @@
 
 [![checks](https://github.com/JPZ-Brady/lecture-notes/actions/workflows/checks.yml/badge.svg)](https://github.com/JPZ-Brady/lecture-notes/actions/workflows/checks.yml)
 
-一条离线运行的流水线，把英文课堂录音整理成结构化的中文学习材料：字幕稿、中英双语摘要、笔记、术语表、思维导图、问答卡片和待办事项，并全部对照课件进行核对。项目为我自己的硕士课程而建；本仓库只包含代码，不包含课堂材料。界面、文档和代码注释均为中文。
+一条把英文课堂录音整理成结构化中文学习材料的流水线：字幕稿、中英双语摘要、笔记、术语表、思维导图、问答卡片和待办事项，并全部对照课件进行核对。转写在本机完成；笔记由大模型接口根据转写稿生成。项目为我自己的硕士课程而建；本仓库只包含代码，不包含课堂材料。界面、文档和代码注释均为中文。
 
 <p align="center"><img src="docs/notes-page.png" width="760" alt="生成的笔记页"></p>
 
@@ -34,7 +34,7 @@
 - `weekly-review.js`、`similar-courses.js`、`md-view.js`：每周复习页、相关公开课链接、Markdown 预览。
 - `*.cmd`：Windows 下的一键启动脚本。
 - `sync-fsrs.js`：把生成的卡片写入 `../English Learning/notes-cards.js`，因此两个项目需要以这两个文件夹名并排存放。
-- `_test-*.js`、`_verify-*.js`：测试和输出检查。不需要私有数据的部分由 CI 在每个 PR 上运行：长音频分段自测、离线样例不进学习台的自测、使用说明与启动器检查，以及对内置样例（`make-notes.js --mock`）渲染出的笔记页做的 41 项结构检查。`_verify-slides.js` 和 `_verify-transcript.js` 需要你自己的课件和字幕稿。
+- `_test-*.js`、`_verify-*.js`：测试和输出检查。不需要私有数据的部分由 CI 在每个 PR 上运行：长音频分段自测、出错处理自测（用假的 whisper 和假的大模型：临时文件要删干净、空转写稿不算达标、一段返回坏了不丢其他段）、离线样例不进学习台的自测、使用说明与启动器检查，以及对内置样例（`make-notes.js --mock`）渲染出的笔记页做的 41 项结构检查。`_verify-slides.js` 和 `_verify-transcript.js` 需要你自己的课件和字幕稿。
 
 ## 快速开始
 

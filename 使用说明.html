@@ -103,7 +103,7 @@ footer{max-width:900px;margin:0 auto;padding:22px 24px 60px;border-top:1px solid
       <tr><td>…\课堂笔记\录音\</td><td><b>音频投递口</b>：把课后录音放这里。<b>用课程命名的子文件夹</b>（如 <code>录音\DEMO1006M\</code>）会连同课名一起被识别</td></tr>
       <tr><td>…\课堂笔记\录音\已处理\&lt;课程&gt;\&lt;日期&gt;\</td><td>处理完的<b>原始录音</b>自动移到这里，收件箱保持干净（想找回来就在这里）</td></tr>
       <tr><td>…\课堂笔记\笔记\&lt;课程&gt;\&lt;日期&gt;\</td><td><b>笔记成品</b>：<code>&lt;课程&gt;_&lt;日期&gt;.html</code>（主产物）+ <code>.md</code>（纯文本备份）+ <code>.json</code>（数据）。<b>一节课一个日期文件夹</b>；备份在上一层的 <code>_备份\</code> 里</td></tr>
-      <tr><td>…\课堂笔记\录音稿\&lt;课程&gt;\&lt;日期&gt;\</td><td><b>转写稿</b> <code>.txt</code> / <code>.srt</code>（开了发言人分离还会有 <code>.讲者.txt</code>）。可手工改错字，再用「生成笔记.cmd」重跑</td></tr>
+      <tr><td>…\课堂笔记\录音稿\&lt;课程&gt;\&lt;日期&gt;\</td><td><b>转写稿</b> <code>.txt</code> / <code>.srt</code>（开了发言人分离还会有 <code>.讲者.txt</code>；有几分钟没转出字时还会有 <code>.缺口.json</code>）。可手工改错字，再用「生成笔记.cmd」重跑</td></tr>
       <tr><td>…\课堂笔记\音频\&lt;课程&gt;\&lt;日期&gt;\</td><td><b>回听副本</b> <code>.m4a</code>：笔记里点 <code>[mm:ss]</code> 跳的就是这份，<b>别删</b></td></tr>
       <tr><td>…\课堂笔记\复习台\&lt;年&gt;-W&lt;周&gt;.html</td><td>周复习台产物（双击即开）</td></tr>
       <tr><td>…\课堂笔记\课程表.json</td><td><b>你的课表</b>：模块清单 + 固定课时 + 教学窗口，是自动认课的权威依据</td></tr>
@@ -160,8 +160,8 @@ footer{max-width:900px;margin:0 auto;padding:22px 24px 60px;border-top:1px solid
     <li><b>原音频</b>→ 自动移进 <code>录音\已处理\&lt;课程&gt;\&lt;上课日期&gt;\</code>（<b>放在子文件夹里的也一样会被归档</b>），收件箱保持干净</li>
     <li><b>复习卡</b>→ 每次自动写入 <code>English Learning\notes-cards.js</code>（学习台按 F5 就能看到）。<b>想挑卡</b>：生成完会自动弹出<b>选卡页</b>（也可随时双击 <code>选卡.cmd</code>），取消勾选的卡会写进 <code>不加入学习台.json</code>，之后每次重建都不会再冒出来。选卡页<b>底部还有「排除清单体检」</b>：排除清单的 key 里嵌着原文，<b>笔记一旦重新生成、说法变了，那条排除就会失效、卡片会悄悄回到词库</b>（同步时会报「清单已失效 N 条」）—— 那一块逐条列出失效项、按相似度给出候选，可以<b>一键接回或删掉</b>，也能对生效中的排除点「放回」</li>
     <li><b>课件核对</b>→ 若 <code>课件\&lt;课程名&gt;\</code> 里有这门课的幻灯片，会额外做一次「录音 × 课件」对账：<b>术语/数字/公式以课件为准</b>，并把「课件里有、笔记没覆盖」的要点也列出来（实测抓出过讲者口头补充的「停机问题」和参考书的精确章节）</li>
-    <li><b>转写质检</b>→ 转写完自动扫一遍时间轴：同一句重复 ≥3 次、&gt;8 秒空白、英文稿混入中文都会提示；<b>确凿的幻觉段会被直接剔除，不送进模型</b>（内置质量闸门只看重复次数，抓不到「静音处编话」，这一步补的就是它）</li>
-    <li><b>长录音分段</b>→ 超过 20 分钟的录音会先切成约 10 分钟一段、<b>逐段判定质量</b>：好的段一次就过（不再是整条反复重试），坏段先清掉循环重复的碎片、确实没人声的那段（例如课间休息）整段丢弃，最后把各段拼回一份完整转写稿，时间轴自动接上</li>
+    <li><b>转写质检</b>→ 转写完自动扫一遍时间轴：同一句重复 ≥3 次、&gt;8 秒空白、英文稿混入中文都会提示；<b>确凿的幻觉段会被直接剔除，不送进模型</b>（内置质量闸门只看有没有字、有没有循环重复，抓不到「静音处编话」，这一步补的就是它）</li>
+    <li><b>长录音分段</b>→ 超过 20 分钟的录音会先切成约 10 分钟一段、<b>逐段判定质量</b>：好的段一次就过（不再是整条反复重试），坏段先清掉循环重复的碎片、确实没人声的那段（例如课间休息）整段丢弃，<b>几乎没转出字的那段会换参数档再试，仍没有就标出是哪几分钟</b>，最后把各段拼回一份完整转写稿，时间轴自动接上</li>
   </ul>
 
   <h3>3 · 复习：两处地方</h3>
@@ -261,6 +261,7 @@ footer{max-width:900px;margin:0 auto;padding:22px 24px 60px;border-top:1px solid
       <tr><td>node _test-timetable.js</td><td><b>课表机制自测（79 项）</b>：时间解析、学期判定、真实课表匹配、跨学期不串、教学窗口；跑完自动还原你的真课表</td></tr>
       <tr><td>node _verify-slides.js</td><td><b>课件管线自测（应全绿；项数随课程数增加）</b>：课程地图结构（讲号连续、页范围不重叠、与课件目录交叉核对）、目录里有多份课件时选哪份、<b>课件放进日期子文件夹后仍能被找到并配对</b>、认课三层证据 + 「线索不够就不认」、搬运安全（不覆盖、不误删）、可双击的 HTML 视图。离线，不动你的文件</td></tr>
       <tr><td>node _test-chunk.js</td><td><b>长音频分段转写自测（14 项）</b>：srt 时间戳进位、突发重复怎么判（循环幻觉丢掉、隔几十秒的真重复保留）、srt 合并的时间轴平移与连续编号、真实切段（150 秒按 60 秒切 3 段、总时长不丢）、幻觉区间怎么切（只丢课间那一小段，保住前后的真课堂）、质量打分阈值自洽。<b>不跑 whisper、不花 GPU/API</b>，几秒跑完</td></tr>
+      <tr><td>node _test-recover.js</td><td><b>出错处理自测（25 项）</b>：临时文件删干净、空转写稿不算达标、长课里一段返回坏了会重试且不丢其他段、重跑的是同一节课且只补缺的段、课件回改不拿光秃秃的数字当定位。whisper 和大模型都用假的，<b>不联网、不花 GPU/API</b>，约 15 秒</td></tr>
       <tr><td>node _verify-launchers.js</td><td>全部 .cmd 启动器自检（是否纯 ASCII + CRLF、引用的脚本是否存在），现有 6 个</td></tr>
       <tr><td>勘误表.json + node fix-errata.js</td><td><b>听错词纠正</b>：whisper 偶尔会把说过的词听错（实测把 <code>KRR</code> 写成了 <code>AR-10s</code>）。往 <code>勘误表.json</code> 里加一条 <code>{"from":"听错的样子","to":"正确写法"}</code>，再跑 <code>node fix-errata.js</code> 就会把<b>已有产物</b>一起改过来（<b>零 API、幂等</b>）；以后的新录音在转写落盘那一刻自动应用。规则是纯机械替换、每次都打印改了哪些词；笔记里「课件核对」那条抓错记录会有意保留原样（<code>handout.*</code> 整块豁免 —— 那是证据，改了反而自相矛盾），HTML 里那份内嵌数据副本也一样不动。加 <code>--dry</code> 只报告不落盘。<br>万一副本真的不一致了（体检会报「内嵌 JSON 与 .json 文件一致」不通过并指出字段），跑 <code>node fix-embedded-json.js</code> 按同名 <code>.json</code> 重建（先备份；零 API）</td></tr>
       <tr><td>node md-view.js "课件\&lt;课程名&gt;"</td><td>把课件目录里的 <code>.md</code> 全部转成<b>双击就能看的单文件 HTML</b>（离线自包含、带搜索框和打印按钮、浅色深色可切）。<code>课程地图.html</code> 每次跑课件流程会自动生成，不用手动敲</td></tr>
@@ -277,7 +278,7 @@ footer{max-width:900px;margin:0 auto;padding:22px 24px 60px;border-top:1px solid
       <tr><td>node _test-bridge.js</td><td>学习台接入体检（在 English Learning 目录运行）</td></tr>
     </tbody>
   </table>
-  <div class="note"><b>可选开关</b>：<span class="pill">--all</span>处理收件箱全部音频　<span class="pill">--no-sync</span>不同步复习卡　<span class="pill">--vad / --no-vad</span>静音检测（默认关，实测弱录音下会裁掉真语音）　<span class="pill">--lang en</span>指定语言　<span class="pill">--force</span>稿子很短也强行生成笔记　<span class="pill">--quiet</span>不转发转写过程输出　<span class="pill">--no-audio-copy</span>不把音频拷进 音频\　<span class="pill">--no-archive</span>不把音频移进 录音\已处理\　<span class="pill">--date "2026-09-28 10:00"</span>指定录音时间　<span class="pill">--diarize / --no-diarize</span>发言人分离　<span class="pill">--keep-context</span>保留上文（默认关闭以防循环幻觉）　<span class="pill">--no-normalize</span>关闭音频归一化　<span class="pill">--model &lt;路径&gt;</span>指定转写模型　<span class="pill">--no-chunk</span>长录音不分段（退回旧行为）　<span class="pill">--chunk-sec 600</span>改每段秒数</div>
+  <div class="note"><b>可选开关</b>：<span class="pill">--all</span>处理收件箱全部音频　<span class="pill">--no-sync</span>不同步复习卡　<span class="pill">--vad / --no-vad</span>静音检测（默认关，实测弱录音下会裁掉真语音）　<span class="pill">--lang en</span>指定语言　<span class="pill">--force</span>稿子很短、或长课缺一段时，也照样出笔记　<span class="pill">--quiet</span>不转发转写过程输出　<span class="pill">--no-audio-copy</span>不把音频拷进 音频\　<span class="pill">--no-archive</span>不把音频移进 录音\已处理\　<span class="pill">--date "2026-09-28 10:00"</span>指定录音时间　<span class="pill">--diarize / --no-diarize</span>发言人分离　<span class="pill">--keep-context</span>保留上文（默认关闭以防循环幻觉）　<span class="pill">--no-normalize</span>关闭音频归一化　<span class="pill">--model &lt;路径&gt;</span>指定转写模型　<span class="pill">--no-chunk</span>长录音不分段（退回旧行为）　<span class="pill">--chunk-sec 600</span>改每段秒数</div>
 </section>
 
 <section>
@@ -377,6 +378,8 @@ footer{max-width:900px;margin:0 auto;padding:22px 24px 60px;border-top:1px solid
       <tr><td>点时间点不跳转</td><td>回听副本被删了。确认 <code>音频\&lt;课程&gt;\</code> 里那份 .m4a 还在（时间戳仍会显示，只是点了不动）</td></tr>
       <tr><td>转写结果大段重复同一句</td><td>音频电平过低/远处收音。管线会自动换参数档重试；<b>长录音还会分段处理，循环重复的碎片会被清掉、确实没人声的那段整段丢弃</b>（日志里写明「丢弃第 N 段…」）；仍不行就坐近一点重录</td></tr>
       <tr><td>转写磨很久／好像一直不结束</td><td>看日志：长录音会逐段写「第 k/N 段」，某一小段反复重试才会慢（每段上限＝段长的一半，约 300 秒）。想更快就把段切小：<code>--chunk-sec 300</code>；只想看它在哪一段卡住，直接读 <code>日志\</code> 里最新那份</td></tr>
+      <tr><td>提示「几乎没有文字：N–M 分钟」，或笔记开头写着哪几分钟内容可能不准</td><td>那几分钟没转出字，或者换了参数档才转出字。标着静音占比高的多半是课间；静音占比低就回听那一段，要紧的内容自己补</td></tr>
+      <tr><td>提示「第 k/N 段没生成出来」</td><td>长课分段生成时有一段没成，<b>其余段已经存好</b>。在 课堂笔记 文件夹里打开终端，运行失败的那节课下面打印的命令（<code>.\生成笔记.cmd "录音稿\….txt" …</code>，照抄整行），只会补缺的那段；一直补不上就在后面加 <code>--force</code>，先用已有的段出笔记，缺口会在正文里标明。<br>别直接双击 <code>生成笔记.cmd</code>：它取的是<b>最新</b>的转写稿，一次处理了好几节课时不一定是失败的那节。补好以后把录音移进 <code>录音\已处理\</code>，不然下次会再跑一遍</td></tr>
       <tr><td>转写内容明显变少</td><td>可能开了 <code>--vad</code>。去掉该开关（实测远场弱录音下 VAD 会裁掉真语音）</td></tr>
       <tr><td>提示「整段近乎无声」</td><td>该音频确实没有语音，或手机录音被静音键拦截——先 <code>--stats</code> 体检</td></tr>
       <tr><td>提示找不到 Key</td><td>跑 <code>node make-notes.js --check</code>；<code>--where</code> 会告诉你它实际从哪读的（正常是 <code>%USERPROFILE%\.dsh\.env</code>）</td></tr>

@@ -23,8 +23,8 @@ echo      source     -^> recording folder, subfolder "processed"
 goto end
 :failed
 echo [FAILED] exit code %RC%  --  the step above did NOT finish.
-echo   * transcripts are already saved, so rerunning is cheap
-echo   * double-click the notes-only launcher to redo just that step
+echo   * if a notes-only command is printed above, run it: it redoes just
+echo     that step from the saved transcript
 echo   * see the newest file in the logs folder for details
 :end
 echo.

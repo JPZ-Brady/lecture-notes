@@ -29,6 +29,7 @@ let QUIET_MODE = false; // --quiet：不转发 whisper/ffmpeg 的过程输出
 /* ---------------- 参数 ---------------- */
 /* ---------------- 运行日志（便于事后定位失败原因） ---------------- */
 let LOG_PATH = null;
+let RERUN = null;   // 出错时告诉用户怎么只重跑笔记：{ file: 哪一份转写稿, course, date, lang, audio }（批量跑的时候，它不一定是最新的那份）
 function startLog() {
   try {
     const dir = path.join(ROOT, '日志');
@@ -320,6 +321,16 @@ function run(cmd, args, label, timeoutMs) {
   if (r.status !== 0) throw new Error(label + ' 执行失败（退出码 ' + r.status + '）');
   return secs;
 }
+/* 临时文件统一放进一个目录，用完整个删掉；中途报错也会删。
+   （以前删分段目录用的是 fs.unlinkSync，它删不掉目录，错误又被吞掉：105 分钟的录音每跑一次就留下约 200 MB。） */
+function withTempDir(prefix, fn) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  try { return fn(dir); } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); } catch (e) {
+      console.log('  ⚠ 临时目录没删掉，可以手动删：' + dir + '（' + e.message + '）');
+    }
+  }
+}
 function wavDuration(wavPath) {
   try {
     const st = fs.statSync(wavPath);
@@ -400,6 +411,16 @@ function scoreText(text, durationSec) {
   counts.forEach((v, k) => { if (v > top) { top = v; topPhrase = k; } });
   const score = cpm - 60 * Math.max(0, top - 3);
   return { chars: text.length, cpm: cpm, top: top, topPhrase: topPhrase, score: score };
+}
+// 几乎没转出字：一个字都没有，或每分钟不到 MIN_CPM 个字符（时长未知时只看有没有字）。
+// 正常讲课每分钟有几百个字符，MIN_CPM 是故意放得很低的经验值，没有拿标注数据校准过。
+const MIN_CPM = 30;
+const QUIET_RATIO = 0.55;    // 静音占比超过它，转不出几个字是正常的（课间、离场）
+const THIN_GIVE_UP = 3;      // 换了 3 个参数档还是几乎没字，就不再试
+function nearlyEmpty(sc, durSec) { return !sc.chars || (durSec > 0 && sc.cpm < MIN_CPM); }
+// 质量门：先要有字，再看有没有循环重复。（只看重复次数的话，空稿的重复次数是 0，也会「达标」。）
+function passesGate(sc, durSec) {
+  return !nearlyEmpty(sc, durSec) && (sc.top <= 1 || (sc.score >= 300 && sc.top <= 3));
 }
 
 /* ---------------- 时间戳：解析 srt、生成紧凑的带时间转写稿 ---------------- */
@@ -1066,13 +1087,14 @@ function chunkAudio(ffmpeg, wavPath, outDir, sec) {
 }
 // 在一份 wav 上跑「参数档 × 模型」矩阵，达标即停
 function runMatrix(c) {
-  const tmpDir = require('os').tmpdir();
   const profiles = c.profiles || decideProfiles(c.stats, c.opts);
-  let best = null;
+  const dur = c.dur || 0;
+  const quiet = !!(c.stats && c.stats.silenceRatio > QUIET_RATIO);
+  let best = null, hit = false, thinTries = 0;
   const attempts = [];
   for (let pi = 0; pi < profiles.length; pi++) {
     const prof = profiles[pi];
-    const workWav = prof.filter ? path.join(tmpDir, 'prof_' + Date.now() + '_' + pi + '.wav') : c.srcWav;
+    const workWav = prof.filter ? path.join(c.work, 'prof_' + pi + '.wav') : c.srcWav;
     if (prof.filter) run(c.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-i', c.srcWav, '-af', prof.filter, '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', workWav], 'ffmpeg');
     const useVad = (c.opts.vad === true) ? true : (c.opts.vad === false ? false : prof.vad);
     // 卡死保护：允许的最长转写时间（正常约 10-24× 实时；给到 0.5× 实时即判定异常）
@@ -1086,7 +1108,9 @@ function runMatrix(c) {
         break;
       }
       const model = c.models[mi];
-      const args = ['-m', model, '-f', workWav, '-l', c.lang, '-otxt', '-osrt', '-of', c.outBase, '--no-prints'];
+      // 每一次尝试各写各的文件：whisper 判定没有语音时不写文件，共用一个名字会把上一次的结果当成这一次的
+      const out = c.outBase + '_' + pi + '_' + mi, tp = out + '.txt', sp = out + '.srt';
+      const args = ['-m', model, '-f', workWav, '-l', c.lang, '-otxt', '-osrt', '-of', out, '--no-prints'];
       if (c.antiLoop) args.push('-mc', '0', '-sns'); // 实测：关闭上文携带 + 抑制非语音 token，把循环幻觉 ×177 降到 ×1
       if (c.promptVal) { args.push('--prompt', c.promptVal); if (c.antiLoop) args.push('--carry-initial-prompt'); }
       if (useVad && c.vadModel) args.push('--vad', '-vm', c.vadModel, '-vt', '0.5', '-vspd', '250', '-vsd', '300', '-vp', '30');
@@ -1100,35 +1124,46 @@ function runMatrix(c) {
         continue;
       }
       const el = (Date.now() - t0) / 1000;
-      const tp = c.outBase + '.txt';
       const txt = fs.existsSync(tp) ? fs.readFileSync(tp, 'utf8').trim() : '';
       const sc = scoreText(txt, c.dur || 0);
       attempts.push({ profile: prof.name, model: path.basename(model), chars: sc.chars, cpm: sc.cpm, top: sc.top, secs: el });
       console.log('    → ' + sc.chars + ' 字符（' + sc.cpm.toFixed(0) + ' 字/分钟），最高重复片段 ×' + sc.top + '，耗时 ' + el.toFixed(1) + 's');
-      let segs = [];
-      const sp = c.outBase + '.srt';
-      if (fs.existsSync(sp)) { try { segs = parseSrt(fs.readFileSync(sp, 'utf8')); } catch (e) { segs = []; } }
-      const cand = { profile: prof.name, text: txt, segs: segs, score: sc.score, chars: sc.chars, cpm: sc.cpm, top: sc.top, secs: el, whisperModel: path.basename(model) };
-      if (!best || sc.score > best.score) best = cand;
-      if ((best.score >= 300 && best.top <= 3) || best.top <= 1) {
+      let segs = [], srt = '';
+      if (fs.existsSync(sp)) { try { srt = fs.readFileSync(sp, 'utf8'); segs = parseSrt(srt); } catch (e) { segs = []; } }
+      const thin = nearlyEmpty(sc, dur);
+      const cand = { profile: prof.name, text: txt, segs: segs, srt: srt, thin: thin, score: sc.score, chars: sc.chars, cpm: sc.cpm, top: sc.top, secs: el, whisperModel: path.basename(model) };
+      // 有字的永远优先于几乎没字的（带重复的稿子得分是负数，只比分数会输给空稿）
+      if (!best || (best.thin && !thin) || (best.thin === thin && sc.score > best.score)) best = cand;
+      if (passesGate(best, dur)) {
         console.log('    ✓ 质量达标（无重复循环），不再重试');
-        stopNow = true;
+        hit = true; stopNow = true;
+      } else if (thin) {
+        thinTries++;
+        if (quiet) {
+          console.log('    ⓘ 几乎没转出字，但这段音频 ' + (c.stats.silenceRatio * 100).toFixed(0) + '% 是静音，不再重试');
+          stopNow = true;
+        } else if (thinTries >= THIN_GIVE_UP) {
+          console.log('    ⚠ 换了 ' + thinTries + ' 个参数档都几乎没转出字，不再重试');
+          stopNow = true;
+        } else {
+          console.log('    ⚠ 几乎没转出字 → 换下一个参数档');
+          break; // 换模型用的还是同一份处理过的音频（VAD 开关也一样），先换参数档
+        }
       }
     }
     if (prof.filter) { try { fs.unlinkSync(workWav); } catch (e) { /* 忽略 */ } }
     if (stopNow) break;
   }
-  const hit = !!(best && ((best.score >= 300 && best.top <= 3) || best.top <= 1));
-  return { best: best, attempts: attempts, hit: hit };
+  return { best: best, attempts: attempts, hit: hit, thinTries: thinTries };
 }
 // 长音频：逐段转写 + 逐段质量门 + 坏段去重/丢弃 + 合并 srt
 function transcribeChunked(c) {
-  const chunkDir = path.join(require('os').tmpdir(), 'lecture_chunks_' + Date.now());
+  const chunkDir = path.join(c.work, 'chunks');
   const chunks = chunkAudio(c.ffmpeg, c.srcWav, chunkDir, c.chunkSec);
   console.log('· 长音频分段转写：共 ' + chunks.length + ' 段，每段约 ' + Math.round(c.chunkSec / 60) + ' 分钟'
     + '（逐段判定：好的段跑一次就过，坏段才在同一段里多试，不必整条重来）');
-  const attempts = [], segsAll = [], txtParts = [], profs = [];
-  let chars = 0, top = 0, secs = 0, droppedChunks = 0, skippedChunks = 0;
+  const attempts = [], segsAll = [], txtParts = [], profs = [], gaps = [], doubts = [];
+  let chars = 0, top = 0, secs = 0, droppedChunks = 0, skippedChunks = 0, failedChunks = 0;
   for (let i = 0; i < chunks.length; i++) {
     const ch = chunks[i];
     const cdur = ch.durSec || wavDuration(ch.file) || 0;
@@ -1138,14 +1173,18 @@ function transcribeChunked(c) {
       + ' dB／静音 ' + (cs.silenceRatio * 100).toFixed(0) + '%）');
     if (cs.speechLevelDb < -55) {
       console.log('    ⓘ 这一段几乎没人声，跳过（不产生文本）');
+      gaps.push(from + '–' + to + ' 分钟（几乎没有声音）');
       skippedChunks++;
       continue;
     }
     const base = path.join(chunkDir, 'out' + String(i).padStart(3, '0'));
     const r = runMatrix(Object.assign({}, c, { srcWav: ch.file, outBase: base, dur: cdur, stats: cs, tag: '  ·', profiles: decideProfiles(cs, c.opts), maxAttempts: CHUNK_MAX_ATTEMPTS }));
     for (const a of r.attempts) { a.chunk = from + '–' + to + ' 分钟'; attempts.push(a); }
-    if (!r.best) { console.log('    ⚠ 这一段所有档位都失败，跳过（其余段不受影响）'); skippedChunks++; continue; }
-    let segs = r.best.segs, text = r.best.text, note = '';
+    if (!r.best) {
+      console.log('    ⚠ 这一段所有档位都失败，跳过（其余段不受影响）');
+      gaps.push(from + '–' + to + ' 分钟（转写失败）'); failedChunks++; continue;
+    }
+    let segs = r.best.segs, text = r.best.text, note = '', cut = '';
     if (!r.hit && segs.length) {
       const dd = dedupeBursts(segs, BURST_WINDOW_SEC);
       if (dd.dropped.length) {
@@ -1172,6 +1211,7 @@ function transcribeChunked(c) {
             console.log('      → 这一段的真课堂也没剩下（整段丢弃：宁可空，不要错）');
             droppedChunks++; note = '（整段丢弃：疑似循环幻觉）';
           } else {
+            cut = spans.map((sp) => ((ch.offsetSec + sp.from) / 60).toFixed(1) + '–' + ((ch.offsetSec + sp.to) / 60).toFixed(1)).join('、');
             console.log('      → 丢 ' + (dd.segs.length - keep.length) + ' 段，保留区间外 '
               + keep.length + ' 段（约 ' + (keep.reduce((s, x) => s + Math.max(0, x.end - x.start), 0) / 60).toFixed(1) + ' 分钟真课堂）');
           }
@@ -1181,7 +1221,7 @@ function transcribeChunked(c) {
         } else {
           note = '（去重 ' + dd.dropped.length + ' 处）';
         }
-      } else {
+      } else if (r.best.top > 1) {
         console.log('    ⚠ 这一段没达标（最高 ×' + r.best.top + '）但没有可去重的突发重复，保留原文');
         note = '（⚠ 最高重复 ×' + r.best.top + '）';
       }
@@ -1192,14 +1232,21 @@ function transcribeChunked(c) {
     top = Math.max(top, r.best.top);
     secs += r.best.secs || 0;
     if (profs.indexOf(r.best.profile) < 0) profs.push(r.best.profile);
-    console.log('    → ✓ ' + text.length + ' 字符' + note + '，这一段采用【' + r.best.profile + '】');
+    const thin = nearlyEmpty(scoreText(text, cdur), cdur);
+    if (thin) gaps.push(from + '–' + to + ' 分钟（只有 ' + text.length + ' 字符，静音 ' + (cs.silenceRatio * 100).toFixed(0) + '%）');
+    else if (cut) gaps.push(cut + ' 分钟（像循环幻觉，已丢掉）');
+    if (!thin && r.thinTries) {
+      doubts.push(from + '–' + to + ' 分钟');
+      note += '（⚠ 前 ' + r.thinTries + ' 档几乎没转出字、换档后才有，建议回听核对）';
+    }
+    console.log('    → ' + (thin ? '⚠ ' : '✓ ') + text.length + ' 字符' + note + '，这一段采用【' + r.best.profile + '】');
   }
-  try { fs.unlinkSync(chunkDir); } catch (e) { /* 临时目录，删不掉也不影响 */ }
+  if (failedChunks && !txtParts.length) throw new Error('转写失败：' + failedChunks + ' 段都没产出结果');
   const merged = txtParts.filter((x) => x && x.trim()).join('\n');
   fs.writeFileSync(c.outBase + '.txt', merged, 'utf8');
   fs.writeFileSync(c.outBase + '.srt', srtOf(segsAll, 0, 1), 'utf8');
   const scAll = scoreText(merged, c.dur || 0);
-  console.log('  ✓ 分段合并：' + chunks.length + ' 段（跳过 ' + skippedChunks + ' 段、丢弃 ' + droppedChunks + ' 段）→ '
+  console.log('  ✓ 分段合并：' + chunks.length + ' 段（跳过 ' + skippedChunks + ' 段、丢弃 ' + droppedChunks + ' 段、失败 ' + failedChunks + ' 段）→ '
     + scAll.chars + ' 字符（' + scAll.cpm.toFixed(0) + ' 字/分钟），合并后最高重复 ×' + scAll.top);
   if (scAll.top > 3) console.log('    ⓘ 合并后仍有重复片段（×' + scAll.top + '），多半横跨段边界；已按原样保留。');
   return {
@@ -1207,11 +1254,21 @@ function transcribeChunked(c) {
       profile: (profs.join('+') || '-'), text: merged, segs: null, chars: scAll.chars, cpm: scAll.cpm,
       top: scAll.top, secs: secs, whisperModel: (attempts.length ? attempts[attempts.length - 1].model : ''),
     },
-    attempts: attempts,
+    attempts: attempts, gaps: gaps, doubts: doubts,
   };
 }
+/* 哪几分钟没转出字、哪几分钟不太可信：存在转写稿旁边，单独重跑笔记时也能写进笔记开头 */
+function coverageFile(txtPath) { return txtPath.replace(/\.(txt|md)$/i, '') + '.缺口.json'; }
+function coverageNote(txtPath) {
+  let c = {};
+  try { c = JSON.parse(fs.readFileSync(coverageFile(txtPath), 'utf8')) || {}; } catch (e) { /* 没有这个文件＝没有缺口 */ }
+  return (c.gaps && c.gaps.length ? '> ⚠ 录音里这些时间几乎没有转出文字，笔记里不会有它们的内容：' + c.gaps.join('、') + '\n\n' : '')
+    + (c.doubts && c.doubts.length ? '> ⚠ 这些时间换了参数档才转出文字，内容可能不准，建议回听：' + c.doubts.join('、') + '\n\n' : '');
+}
 function transcribeAudio(audioPath, lang, opts) {
-  opts = opts || {};
+  return withTempDir('lecture_', (work) => transcribeIn(work, audioPath, lang, opts || {}));
+}
+function transcribeIn(work, audioPath, lang, opts) {
   const ffmpeg = findFfmpeg();
   const cli = findWhisperCli();
   const models = opts.model ? [opts.model] : findModels();
@@ -1221,7 +1278,7 @@ function transcribeAudio(audioPath, lang, opts) {
   if (!ffmpeg) throw new Error('找不到 ffmpeg.exe，请先运行 安装Whisper.cmd');
 
   const base = path.basename(audioPath).replace(/\.[^.]+$/, '');
-  const tmpWav = path.join(require('os').tmpdir(), 'lecture_' + Date.now() + '.wav');
+  const tmpWav = path.join(work, 'source.wav');
   const outBase = path.join(IN_DIR, base);
   if (!fs.existsSync(IN_DIR)) fs.mkdirSync(IN_DIR, { recursive: true });
   // 实测结论（2026-09-21，22 分钟真实课堂录音）：远场弱录音(平均 -35dB)下
@@ -1250,34 +1307,35 @@ function transcribeAudio(audioPath, lang, opts) {
   const antiLoop = !opts.keepContext;
   const chunkSec = opts.chunkSec || cfgW.chunkSec || CHUNK_SEC_DEFAULT;
   const chunkMin = cfgW.chunkMinSec || CHUNK_MIN_SEC;
-  const mat = { ffmpeg, cli, models, vadModel, lang, opts, promptVal, antiLoop, profiles };
-  let best = null, attempts = [];
+  const mat = { work, ffmpeg, cli, models, vadModel, lang, opts, promptVal, antiLoop, profiles };
+  let best = null, attempts = [], gaps = [], doubts = [];
   if (!opts.noChunk && dur > chunkMin) {
     const r = transcribeChunked(Object.assign({}, mat, { srcWav: tmpWav, outBase: outBase, dur: dur, stats: stats, chunkSec: chunkSec }));
-    best = r.best; attempts = r.attempts;
+    best = r.best; attempts = r.attempts; gaps = r.gaps; doubts = r.doubts;
   } else {
-    const r = runMatrix(Object.assign({}, mat, { srcWav: tmpWav, outBase: outBase, dur: dur, stats: stats, tag: '·' }));
+    const r = runMatrix(Object.assign({}, mat, { srcWav: tmpWav, outBase: path.join(work, 'out'), dur: dur, stats: stats, tag: '·' }));
     best = r.best; attempts = r.attempts;
+    if (!best) throw new Error('转写失败：所有参数档都没产出结果');
+    fs.writeFileSync(outBase + '.srt', best.srt, 'utf8'); // 字幕和文本取自同一档（以前留下的是最后试的那一档）
+    if (best.thin) gaps.push('0–' + Math.round(dur / 60) + ' 分钟（只有 ' + best.chars + ' 字符，静音 ' + (stats.silenceRatio * 100).toFixed(0) + '%）');
+    else if (r.thinTries) doubts.push('0–' + Math.round(dur / 60) + ' 分钟');
   }
-  try { fs.unlinkSync(tmpWav); } catch (e) { /* 忽略 */ }
-  if (!best) throw new Error('转写失败：所有参数档都没产出结果');
   fs.writeFileSync(outBase + '.txt', best.text, 'utf8'); // 回写最终采用的那一版
 
   const txtPath = outBase + '.txt';
-  if (!fs.existsSync(txtPath)) {
-    // VAD 判定整段没有有效语音时，whisper 不会产出文本文件——这是正常结果，不是错误
-    fs.writeFileSync(txtPath, '', 'utf8');
-    console.log('  ⓘ VAD 判定这段音频没有有效语音（静音），转写稿为空');
-  }
   let text = fs.readFileSync(txtPath, 'utf8').trim();
+  if (gaps.length || doubts.length) fs.writeFileSync(coverageFile(txtPath), JSON.stringify({ gaps: gaps, doubts: doubts }, null, 1), 'utf8');
+  else fs.rmSync(coverageFile(txtPath), { force: true });   // 上一次转写留下的
 
   console.log('');
-  console.log('[√] 转写完成并已保存：' + txtPath);
+  if (text) console.log('[√] 转写完成并已保存：' + txtPath);
+  else console.log('[!] 转写稿是空的：一个字都没转出来（' + txtPath + '）');
   console.log('    采用参数档【' + best.profile + '】' + (attempts.length > 1 ? '（共试了 ' + attempts.length + ' 档）' : ''));
   console.log('    音频时长 ' + (dur ? dur.toFixed(1) + ' 秒' : '未知') + ' / 转码 ' + cSecs.toFixed(1) + ' 秒 / 转写 ' + best.secs.toFixed(1) + ' 秒'
     + (dur && best.secs ? '  → 速度 ' + (dur / best.secs).toFixed(1) + '× 实时' : ''));
   console.log('    质量：' + best.chars + ' 字符（' + best.cpm.toFixed(0) + ' 字/分钟），最高重复片段 ×' + best.top);
   console.log('    转写字数 ' + text.length + ' 字符');
+  gaps.forEach((g) => console.log('    ⚠ 几乎没有文字：' + g + '，要紧的话请回听这一段'));
   const srtPath = outBase + '.srt';
   let srtSegs = [];
   if (fs.existsSync(srtPath)) { try { srtSegs = parseSrt(fs.readFileSync(srtPath, 'utf8')); } catch (e) { srtSegs = []; } }
@@ -1293,7 +1351,7 @@ function transcribeAudio(audioPath, lang, opts) {
     txtPath, text, profile: best.profile, attempts: attempts, durationSec: dur,
     srtPath: fs.existsSync(srtPath) ? srtPath : null,
     whisperModel: (best && best.whisperModel) || path.basename(models[0]),
-    srtSegs: srtSegs,
+    srtSegs: srtSegs, gaps: gaps, doubts: doubts,
     quality: best.chars + ' 字符 / ' + best.cpm.toFixed(0) + ' 字/分钟 / 最高重复 ×' + best.top,
   };
 }
@@ -1363,10 +1421,11 @@ async function callDeepSeek(key, messages, opts) {
       });
       clearTimeout(timer);
       const text = await res.text();
-      if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + text.slice(0, 300));
+      if (!res.ok) throw Object.assign(new Error('HTTP ' + res.status + ' ' + text.slice(0, 300)), { badPart: res.status === 400 });
       const j = JSON.parse(text);
       const content = j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
-      if (!content) throw new Error('返回内容为空：' + text.slice(0, 200));
+      if (j.choices && j.choices[0] && j.choices[0].finish_reason === 'length') console.log('  ⚠ 模型的回答到了长度上限，被截断了');
+      if (!content) throw Object.assign(new Error('返回内容为空：' + text.slice(0, 200)), { badPart: true });
       return content;
     } catch (e) {
       clearTimeout(timer);
@@ -1468,11 +1527,53 @@ function normalize(d) {
   };
 }
 
-async function runAnalysis(key, courseHint, text, withTs) {
+/* 生成笔记的一次调用。JSON 坏了、或者正文和要点都是空的，就重问一次（多半是随机的）；接口本身的失败由 callDeepSeek 重试。
+   err.badPart：只是这一段内容不行（JSON 坏、空回答、HTTP 400），后面的段还值得试；没有这个标记的（没网、没余额）就该停。 */
+async function askNotes(key, messages) {
+  let lastErr = null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const raw = await callDeepSeek(key, messages, { json: true, max_tokens: 8000 });
+    try {
+      const d = normalize(parseJsonLoose(raw));
+      if (!hasNotes(d)) throw new Error('正文和要点都是空的');
+      return d;
+    } catch (e) {
+      lastErr = e;
+      console.log('  （返回的内容不能用：' + e.message + (attempt < 2 ? '，重试一次…）' : '）'));
+    }
+  }
+  throw Object.assign(new Error('模型两次返回的内容都不能用：' + lastErr.message), { badPart: true });
+}
+function hasNotes(d) { return !!(String(d.notes).trim() || d.keyPoints.length); }
+/* 长课的分段结果随到随存：中途失败时，已经付过钱的段不丢，重跑只补缺的。
+   文件名取自转写稿、模型和提示词，换了其中任何一样都不会误用（只改 --course 会沿用）；笔记写好以后 main 会把它删掉。 */
+function partsFile(dir, text, withTs) {
+  const h = require('crypto').createHash('sha256')
+    .update([MODEL, MAX_CHARS, withTs ? 1 : 0, buildMessages, schemaHint, text].join('\0')).digest('hex');
+  return path.join(dir, '分段暂存_' + h.slice(0, 16) + '.json');
+}
+function loadParts(file) {
+  try {
+    const parts = JSON.parse(fs.readFileSync(file, 'utf8')).parts, ok = {};
+    for (const k of Object.keys(parts)) { const d = normalize(parts[k]); if (hasNotes(d)) ok[k] = d; }
+    return ok;
+  } catch (e) { return {}; } // 没有暂存，或者文件坏了
+}
+function saveParts(file, parts) { // 返回存上没有
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file + '.tmp', JSON.stringify({ parts: parts }, null, 1), 'utf8');
+    fs.renameSync(file + '.tmp', file);
+    return true;
+  } catch (e) { console.log('  （分段结果没存上，不影响这次生成：' + e.message + '）'); return false; }
+}
+// opts.force：有段落始终生成不出来时，用其余段落先出一份，缺的地方在正文里写明
+// opts.partsDir：分段结果存哪（自测用）
+async function runAnalysis(key, courseHint, text, withTs, opts) {
+  opts = opts || {};
   if (text.length <= MAX_CHARS) {
     console.log('  转写稿 ' + text.length + ' 字符，单次处理');
-    const raw = await callDeepSeek(key, buildMessages(courseHint, text, null, withTs), { json: true, max_tokens: 8000 });
-    return normalize(parseJsonLoose(raw));
+    return askNotes(key, buildMessages(courseHint, text, null, withTs));
   }
   const lines = text.split('\n');
   const parts = [];
@@ -1484,13 +1585,42 @@ async function runAnalysis(key, courseHint, text, withTs) {
   }
   if (buf.length) parts.push(buf.join('\n'));
   console.log('  转写稿较长（' + text.length + ' 字符），分 ' + parts.length + ' 段处理');
-  const results = [];
+  const file = partsFile(opts.partsDir || path.join(ROOT, '日志'), text, withTs);
+  const done = loadParts(file);
+  const kept = parts.filter((p, i) => done[i + 1]).length;
+  if (kept) console.log('  · 上次没跑完，沿用已经生成好的 ' + kept + '/' + parts.length + ' 段，不重复付费（想全部重来就删掉 ' + file + '）');
+  const missing = [];
+  let stored = true;
+  const keptNote = (n) => (stored ? n + ' 段已存好，重跑只补缺的' : n + ' 段没存上（原因见上），重跑要重新付费');
   for (let i = 0; i < parts.length; i++) {
+    if (done[i + 1]) continue;
     console.log('  · 第 ' + (i + 1) + '/' + parts.length + ' 段…');
-    const raw = await callDeepSeek(key, buildMessages(courseHint, parts[i], { i: i + 1, n: parts.length }, withTs), { json: true, max_tokens: 8000 });
-    results.push(normalize(parseJsonLoose(raw)));
+    try {
+      done[i + 1] = await askNotes(key, buildMessages(courseHint, parts[i], { i: i + 1, n: parts.length }, withTs));
+      stored = saveParts(file, done);
+    } catch (e) {
+      if (!e.badPart) { // 接口失败（没网、没余额）：后面的段也不会成功，马上停
+        const n = Object.keys(done).length;
+        if (n) console.log('  ⓘ 已生成的 ' + keptNote(n));
+        throw e;
+      }
+      const ts = parts[i].match(/\[\d+:\d{2}(?::\d{2})?\]/g) || [];
+      missing.push({ i: i, why: e.message, where: '第 ' + (i + 1) + '/' + parts.length + ' 段' + (ts.length ? '（' + ts[0] + ' 到 ' + ts[ts.length - 1] + '）' : '') });
+      console.log('  ⚠ 第 ' + (i + 1) + ' 段没生成出来，先继续后面的段');
+    }
   }
-  const merged = results[0];
+  if (missing.length) {
+    const where = missing.map((x) => x.where).join('、');
+    if (!opts.force || missing.length === parts.length) {
+      throw new Error(where + '没生成出来（' + missing[missing.length - 1].why + '）。' + (missing.length === parts.length ? ''
+        : '其余 ' + keptNote(parts.length - missing.length) + '；一直补不上就加 --force，先用已有的段出笔记'));
+    }
+    console.log('  ⚠ --force：缺 ' + where + '，先用其余段落出笔记');
+  }
+  const gapNote = (x) => normalize({ notes: '> ⚠ 这一部分没有生成出来：' + x.where + '。请看转写稿，或重跑补上。' });
+  const results = parts.map((p, i) => done[i + 1] || gapNote(missing.find((x) => x.i === i)));
+  const merged = Object.assign({}, results[0]);
+  for (const k of ['course', 'title', 'oneLine']) if (!merged[k]) merged[k] = (results.find((r) => r[k]) || {})[k] || '';
   for (let i = 1; i < results.length; i++) {
     const r = results[i];
     merged.keyPoints = merged.keyPoints.concat(r.keyPoints);
@@ -1524,7 +1654,9 @@ async function runAnalysis(key, courseHint, text, withTs) {
       + ' / 对照 ' + (before.bi - merged.bilingual.length) + ' / 术语 ' + (before.tm - merged.terms.length)
       + ' / 问答 ' + (before.qa - merged.qa.length) + '）');
   }
-  merged.oneLine = merged.oneLine || (results[0].title || '');
+  merged.oneLine = merged.oneLine || merged.title;
+  // 写进笔记文件之前都先留着：后面的步骤出错，重跑也不用再付费
+  Object.defineProperty(merged, 'partsFile', { value: missing.length ? null : file, enumerable: false });
   return merged;
 }
 
@@ -1797,7 +1929,7 @@ function handoutMessages(courseHint, digest, slides, deck, rangeLabel) {
     '⑤ 如果是转写听错造成的（把 A 听成 B），要点明并给出课件的正确写法。',
     '⑥ 凡是 verdict=fixed 的行，尽量给出一组 `patches`（**数组**），用来**直接改正笔记**：',
     '   - 每项含 find / replace 两个字段；find：从「课堂笔记摘要」里**逐字复制**的一小段'
-      + '（含标点，不要改写、不要加省略号，6–60 字为宜），必须能唯一确定位置；',
+      + '（含标点，不要改写、不要加省略号，6–60 字为宜），必须能唯一确定位置；不能只给一个数字（如 30%），要带上前后的字；',
     '   - replace：按课件改写后的那一段（同样长度量级）；',
     '   - 只改**事实性内容**（数字、比例、公式、术语拼写、定义、专有名词），**不要润色措辞、不要改标点风格、不要合并句子**；',
     '   - 摘要里找不到可用的原文片段（或同一片段出现多次）就**不要给这一项**，只留 note 说明。',
@@ -1907,7 +2039,7 @@ function residualMessages(courseHint, digest, slides, deck, fixedList) {
     '① 只报**与课件明确冲突**的（数字、比例、公式、术语拼写、定义、专有名词）；课件里没提的**不要报**；',
     '② 每找到一处给一项：find ＝从下面原文里**逐字复制**的一小段（含标点，不要改写、不要加省略号）；'
       + 'replace ＝按课件改写后的那一段；',
-    '③ find 必须在**同一处视图里只出现一次**（出现多次就换一段更长、能唯一确定的）；',
+    '③ find 必须在**同一处视图里只出现一次**（出现多次就换一段更长、能唯一确定的），也不能只给一个数字（如 30%）；',
     '④ 思维导图是纯文本缩进树：find 复制那一行里的短语即可，**不要带缩进、不要带 markdown 记号**；',
     '⑤ find / replace 里不要出现英文双引号、反斜杠或换行（要引号就用「」）；',
     '⑥ **已经改过的不要再报**（清单在末尾）；没有残留就返回空数组 —— 空数组是完全正常的答案，不要硬凑。',
@@ -2000,6 +2132,13 @@ function applyHandoutPatches(d, rows) {
       const find = p ? String(p.find || '').trim() : '';
       const repl = p ? String(p.replace || '') : '';
       if (!find || !repl || find === repl) return;          // 没给补丁 → 只出报告
+      /* 只有数字的片段（「30%」）：在某个视图里碰巧只出现一次，也不说明那就是该改的地方 */
+      if (!/\p{L}/u.test(find)) {
+        const why = '片段里只有数字或符号，可能改错地方';
+        skipped.push({ item: r.item, reason: why, find: find });
+        miss.push(why + '「' + find.slice(0, 22) + '」');
+        return;
+      }
       /* 「唯一匹配才改」的口径（2026-10-06 收紧过一次）：
          ⚠ 原来是「**所有视图加起来**只出现 1 次才改」—— 可同一个错值往往在正文/要点/问答/导图里
            各写了一遍，加起来 3-4 次 → 于是**全都不改**，只能报「有歧义，请人工」。
@@ -2797,6 +2936,29 @@ const MOCK_DATA = {
 };
 
 /* ---------------- 主流程 ---------------- */
+function parseDateArg(v) {
+  const raw = String(v).trim();
+  const hasTime = /[:.]\d{2}/.test(raw); // 有没有给具体时刻
+  // 只给日期时锚到中午：new Date("2026-09-25") 按 UTC 解析，夏令时下会被挪成前一天凌晨
+  const d = new Date(raw.replace(" ", "T") + (hasTime ? "" : "T12:00"));
+  return isNaN(d) ? null : { date: d, from: "--date 手动指定", hasTime: hasTime };
+}
+// 只重做「生成笔记」这一步的命令。课程、日期、语言一起带上，重跑的结果才会归到同一个文件夹
+function rerunCmd() {
+  const q = (s) => ' "' + s + '"';
+  return '.\\生成笔记.cmd' + q(path.relative(ROOT, RERUN.file)) + (RERUN.course ? ' --course' + q(RERUN.course) : '')
+    + (RERUN.date ? ' --date' + q(RERUN.date) : '') + (RERUN.lang && RERUN.lang !== 'en' ? ' --lang ' + RERUN.lang : '');
+}
+function printRerun() {
+  if (!RERUN || !fs.existsSync(RERUN.file)) return;
+  console.log('');
+  console.log('补救办法：转写稿已保存，不必重新转写。在 课堂笔记 文件夹里打开终端，只重跑「笔记生成」这一步：');
+  console.log('    ' + rerunCmd());
+  const inbox = RERUN.audio && fs.existsSync(RERUN.audio) ? path.relative(AUDIO_DIR, path.resolve(RERUN.audio)) : '..';
+  if (!/^(\.\.|已处理)/.test(inbox) && !path.isAbsolute(inbox)) {
+    console.log('    补好以后把这段录音从 录音\\ 移进 录音\\已处理\\，不然下次「一键出笔记」会再处理一遍。');
+  }
+}
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   QUIET_MODE = !!args.quiet;
@@ -2835,11 +2997,12 @@ async function main() {
     const ffmpeg0 = findFfmpeg();
     if (!ffmpeg0) { console.log('[X] 找不到 ffmpeg.exe'); process.exit(2); }
     const a = pickAudio(args.stats === true ? null : args.stats);
-    const w = path.join(require('os').tmpdir(), 'stats_' + Date.now() + '.wav');
     console.log('音频：' + a);
-    run(ffmpeg0, ['-hide_banner', '-loglevel', 'error', '-y', '-i', a, '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', w], 'ffmpeg');
-    const s = analyzeWav(w);
-    try { fs.unlinkSync(w); } catch (e) { /* 忽略 */ }
+    const s = withTempDir('lecture_stats_', (work) => {
+      const w = path.join(work, 'stats.wav');
+      run(ffmpeg0, ['-hide_banner', '-loglevel', 'error', '-y', '-i', a, '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', w], 'ffmpeg');
+      return analyzeWav(w);
+    });
     console.log('  时长        ' + s.durationSec.toFixed(0) + ' 秒（' + (s.durationSec / 60).toFixed(1) + ' 分钟）');
     console.log('  中位电平    ' + s.medianDb.toFixed(1) + ' dB' + (s.medianDb < -30 ? '   ← 偏弱（远场典型）' : ''));
     console.log('  语音电平    ' + s.speechLevelDb.toFixed(1) + ' dB');
@@ -2849,6 +3012,10 @@ async function main() {
     console.log('  预计参数档  ' + decideProfiles(s, {}).map((p) => p.name).join(' → '));
     return;
   }
+
+  // 「课表按时段匹配」只有在时间是**可靠来源**时才算数：文件名自带的日期，或用户 --date 明确指定。
+  // （曾经只认文件名，导致 --date 与文档说的「用于自动对课程表」不符；文件修改时间是拷贝时刻，永远不算。）
+  const slotCourse = () => ((TT_SLOT && /文件名|--date/.test(TT_SLOT.from) && TT_SLOT.others === 0) ? TT_SLOT.label : "");
 
   /* ---- 批量模式：把 录音\ 里所有待处理音频逐个跑完 ---- */
   if (args.all && !args.audio && !args.file) {
@@ -2883,7 +3050,11 @@ async function main() {
       else { bad++; console.log('[!] 上面这个文件没跑成功（退出码 ' + r.status + '）；它仍留在 录音\\ 里，可以单独重跑。'); }
     });
     console.log('\n===== 批量结束：成功 ' + ok + ' 个' + (bad ? '，失败 ' + bad + ' 个' : '') + ' =====');
-    if (bad) console.log('单独重跑某一个：一键出笔记.cmd --audio "文件名"');
+    if (bad) {
+      console.log('笔记没生成出来的：用上面那个文件后面打印的「生成笔记.cmd …」命令，只重跑笔记这一步');
+      console.log('转写没成功的：一键出笔记.cmd --audio "文件名"');
+      process.exitCode = 1; // 一键出笔记.cmd 靠它判断要不要报失败
+    }
     if (!args.noPick && ok > 0) openPicker();
     return;
   }
@@ -2933,20 +3104,13 @@ async function main() {
     console.log('· 术语提示已刷新：' + pr.terms + ' 个 / ' + pr.chars + ' 字符'
       + '（手动 ' + pr.manualCount + '，本课程笔记 ' + pr.sameCourse + ' 份，其它课程垫后；因上限省略 ' + pr.skipped + ' 个）');
     audioResult = transcribeAudio(audio, args.lang, { model: args.model, vad: args.vad, keepContext: args.keepContext, noNormalize: args.noNormalize, noChunk: args.noChunk, chunkSec: args.chunkSec, course: hint });
+    RERUN = { file: audioResult.txtPath, course: args.course, date: args.date, lang: args.lang, audio: audio };
 
     // 时间戳稿：让笔记里的要点/句子带上 [mm:ss]，可点击回听
     useSrt(audioResult.srtPath, '已整理带时间戳转写稿');
 
     audioUsed = audio; // 音频的拷贝与归档放到「知道课程名之后」再做
-    const when0 = args.date
-      ? (() => {
-          const raw = String(args.date).trim();
-          const hasTime0 = /[:.]\d{2}/.test(raw); // 有没有给具体时刻
-          // 只给日期时锚到中午：new Date("2026-09-25") 按 UTC 解析，夏令时下会被挪成前一天凌晨
-          const d = new Date(raw.replace(" ", "T") + (hasTime0 ? "" : "T12:00"));
-          return isNaN(d) ? null : { date: d, from: "--date 手动指定", hasTime: hasTime0 };
-        })()
-      : parseWhen(audio);
+    const when0 = args.date ? parseDateArg(args.date) : parseWhen(audio);
     if (when0) {
       console.log("· 录音时间推断：" + (when0.hasTime ? when0.date.toLocaleString()
         : (when0.date.getFullYear() + '-' + String(when0.date.getMonth() + 1).padStart(2, '0') + '-' + String(when0.date.getDate()).padStart(2, '0') + "（只给到日期，无具体时刻）"))
@@ -2962,15 +3126,20 @@ async function main() {
       }
     }
 
+    // 不看内容就能定下来的课程名（命令行、课表时段、记住的名字、文件夹名），重跑命令里要带上
+    const known = resolveCourseName({ argsCourse: args.course, audioPath: audio, timetableName: slotCourse() });
+    if (known.from.indexOf("音频文件名") !== 0) RERUN.course = known.name;
+
     // 发言人分离（默认关闭：--diarize 或 config.json 里 "diarize": true 开启；长录音需数分钟）
     const wantDiar = args.diarize || readConfig().diarize === true;
     if (wantDiar && diarizeAvailable() && audioResult.srtSegs && audioResult.srtSegs.length) {
       try {
         console.log("· 发言人分离中（sherpa-onnx，CPU）…");
-        const normWav = path.join(require("os").tmpdir(), "diar_norm_" + Date.now() + ".wav");
-        run(findFfmpeg(), ["-hide_banner", "-loglevel", "error", "-y", "-i", audio, "-af", "highpass=f=120,afftdn=nr=15:nf=-30,dynaudnorm=f=200:g=25:p=0.95,volume=15dB,loudnorm=I=-14:TP=-1.0:LRA=9", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", normWav], "ffmpeg");
-        const diar = runDiarize(normWav);
-        try { fs.unlinkSync(normWav); } catch (e) {}
+        const diar = withTempDir("lecture_diar_", (work) => {
+          const normWav = path.join(work, "norm.wav");
+          run(findFfmpeg(), ["-hide_banner", "-loglevel", "error", "-y", "-i", audio, "-af", "highpass=f=120,afftdn=nr=15:nf=-30,dynaudnorm=f=200:g=25:p=0.95,volume=15dB,loudnorm=I=-14:TP=-1.0:LRA=9", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", normWav], "ffmpeg");
+          return runDiarize(normWav);
+        });
         const lab = labelBySpeaker(audioResult.srtSegs, diar);
         const speakPath = path.join(IN_DIR, path.basename(audioResult.txtPath).replace(/\.txt$/, "") + ".讲者.txt");
         const diarOk = lab.coveragePct >= 60;
@@ -3001,6 +3170,7 @@ async function main() {
       console.log('[X] 没找到 DeepSeek API Key。两种办法：');
       console.log('    1) 在 课堂笔记 文件夹里建 config.json，内容：{"apiKey":"sk-你的key"}');
       console.log('    2) 或设置环境变量 DEEPSEEK_API_KEY');
+      printRerun();
       process.exit(2);
     }
     console.log('Key 来源：' + keyInfo.from);
@@ -3010,6 +3180,7 @@ async function main() {
       text = audioResult.text;
     } else {
       file = pickTranscript(args.file);
+      RERUN = { file: file, course: args.course, date: args.date, lang: args.lang };
       console.log('读取转写稿：' + file);
       /* 记在函数作用域上：下面「转写稿归入 录音稿\<课程>\<日期>\」那一段在 else 块之外，
          原来用 typeof file 判断，而 file 是这个块里的 let → 永远 undefined，
@@ -3018,7 +3189,9 @@ async function main() {
       transcriptUsed = file;
       /* 上课日期：转写稿是这个管线自己产出的（录音稿\<课程>\<日期>\<课程>_<日期>.txt），
          文件名里就带上课日期 → 笔记重跑才会落回**同一个日期文件夹、同名覆盖**。
-         不看文件修改时间（那是拷贝时刻）。拿不到就退回生成日期。 */
+         不看文件修改时间（那是拷贝时刻）。拿不到就退回生成日期。--date 明确指定的优先。 */
+      const given = args.date ? parseDateArg(args.date) : null;
+      if (given) lessonDate = given.date;
       if (!lessonDate) {
         const d0 = parseWhen(file);
         if (d0 && /文件名/.test(d0.from)) {
@@ -3043,15 +3216,19 @@ async function main() {
     }
     srcBase = path.basename(file).replace(/\.[^.]+$/, '');
     transcriptForMatch = text;   // 原始转写稿（不带时间戳），给课件匹配用
-    if (text.length < 200 && !args.force) {
-      console.log('[!] 转写稿只有 ' + text.length + ' 字符 —— 音频可能过短、几乎全是静音，或选错了文件。');
+    /* 剔除幻觉段以后还剩多少才算数：整篇都是幻觉时 llmText 是空的，不能退回去把原文送给模型 */
+    const usable = withTs ? Math.min(text.length, llmText.length) : text.length;
+    if (usable < 200 && !args.force) {
+      console.log('[!] 转写稿能用的只有 ' + usable + ' 字符' + (usable < text.length ? '（原文 ' + text.length + '，其余被当作幻觉剔除：重复的句子，或英文稿里的中文；不是英文课就加 --lang）' : '')
+        + ' —— 音频可能过短、几乎全是静音，或选错了文件。');
       console.log('    已跳过笔记生成（转写稿本身已保留：' + file + '）');
-      console.log('    确实想生成的话，加参数 --force 再跑一次。');
+      console.log('    确实想生成的话：' + rerunCmd() + ' --force');
       process.exit(4);
     }
     console.log('调用 DeepSeek 生成笔记…（长稿需要 1-3 分钟，请勿关闭窗口）');
-    data = await runAnalysis(keyInfo.key, args.course, llmText || text, withTs);
+    data = await runAnalysis(keyInfo.key, args.course, llmText || text, withTs, { force: args.force });
     if (!data.course && args.course) data.course = args.course;
+    data.notes = coverageNote(file) + data.notes;
     const now = new Date();
     const pad2 = (n) => String(n).padStart(2, '0');
     const labelDate = lessonDate || now; // 有可靠上课时间就用它，否则退回生成日期
@@ -3080,9 +3257,7 @@ async function main() {
   const rc = resolveCourseName({
     argsCourse: args.course, audioPath: audioUsed,
     transcriptName: audioUsed ? "" : srcBase,
-    // 「课表按时段匹配」只有在时间是**可靠来源**时才算数：文件名自带的日期，或用户 --date 明确指定。
-    // （曾经只认文件名，导致 --date 与文档说的「用于自动对课程表」不符；文件修改时间是拷贝时刻，永远不算。）
-    timetableName: (TT_SLOT && /文件名|--date/.test(TT_SLOT.from) && TT_SLOT.others === 0) ? TT_SLOT.label : "",
+    timetableName: slotCourse(),
     aiCourse: data.course,
   });
   srcBase = rc.name;
@@ -3108,12 +3283,17 @@ async function main() {
       if (rel0 && rel0.indexOf("..") !== 0) {
         const dstDir = LAY.transcript;
         fs.mkdirSync(dstDir, { recursive: true });
-        const pairs = [[tsrc, "txt"], [tsrc.replace(/\.(txt|md)$/i, ".srt"), "srt"], [tsrc.replace(/\.(txt|md)$/i, ".讲者.txt"), "讲者.txt"]];
+        const pairs = [[tsrc, "txt"], [tsrc.replace(/\.(txt|md)$/i, ".srt"), "srt"], [tsrc.replace(/\.(txt|md)$/i, ".讲者.txt"), "讲者.txt"], [coverageFile(tsrc), "缺口.json"]];
         pairs.forEach((pair) => {
           const src = pair[0], ext = pair[1];
-          if (!src || !fs.existsSync(src)) return;
           const dst = path.join(dstDir, _fileBase + "." + ext);
-          if (path.resolve(src) !== path.resolve(dst)) fs.renameSync(src, dst);
+          if (path.resolve(src) === path.resolve(dst)) return;
+          if (!src || !fs.existsSync(src)) {
+            if (ext === "缺口.json") fs.rmSync(dst, { force: true });   // 这次没有缺口，上一次留下的不能再用
+            return;
+          }
+          fs.renameSync(src, dst);
+          if (ext === "txt") RERUN.file = dst;
         });
         console.log("  转写稿已归入：录音稿/" + _cardDir + "/" + _day + "/" + _fileBase + ".txt");
       }
@@ -3339,6 +3519,7 @@ async function main() {
   fs.writeFileSync(htmlPath, renderHtml(data, metaForRender), 'utf8');
   fs.writeFileSync(mdPath, toMarkdown(data), 'utf8');
   fs.writeFileSync(jsonPath, JSON.stringify(data, null, 2), 'utf8');
+  if (data.partsFile) fs.rmSync(data.partsFile, { force: true }); // 笔记已写好，分段暂存用完了
 
   console.log('');
   console.log('[√] 生成完成：');
@@ -3376,7 +3557,8 @@ module.exports = {
   WHISPER_ROOT, IN_DIR, OUT_DIR, AUDIO_DIR,
   findFfmpeg, findWhisperCli, findModels, findVadModel,
   buildPromptFile, pickAudio, listInbox, run, wavDuration, buildMessages,
-  analyzeWav, scoreText, decideProfiles, PROFILES,
+  analyzeWav, scoreText, nearlyEmpty, passesGate, MIN_CPM, THIN_GIVE_UP, decideProfiles, PROFILES,
+  transcribeAudio, runAnalysis,
   srtTime, srtOf, normLine, dedupeBursts, hallucSpans, chunkAudio, CHUNK_SEC_DEFAULT, CHUNK_MIN_SEC, CHUNK_MAX_ATTEMPTS, BURST_WINDOW_SEC,
   inline, texInline, texBody, parseSrt, buildTimestamped, qaSegments, qaVerdict, printQa, dropHallucinated,
   loadErrata, applyErrata, applyErrataToFiles, summarizeErrata, ERRATA_PATH,
@@ -3397,8 +3579,7 @@ if (require.main === module) {
   main().catch((e) => {
     console.log('[X] 出错了：' + (e && e.message ? e.message : e));
   if (LOG_PATH) console.log('    完整日志：' + LOG_PATH);
-  console.log('');
-  console.log('补救办法：转写稿已保存在 录音稿\\ 里，直接双击 生成笔记.cmd 重跑「笔记生成」这一步即可（不必重新转写）。');
+    printRerun();
     process.exit(1);
   });
 }
