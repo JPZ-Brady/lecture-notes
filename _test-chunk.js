@@ -13,7 +13,6 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const os = require('os');
 const M = require('./make-notes.js');
 
 let pass = 0, fail = 0;
@@ -62,7 +61,7 @@ chk(M.parseSrt(M.srtOf([], 0, 1)).length === 0,
   '空输入却产出了段落');
 
 /* ---------- ④ 切段（真跑一次 ffmpeg，不跑 whisper）---------- */
-const TMP = path.join(os.tmpdir(), 'test-chunk-' + Date.now());
+const TMP = path.join(M.tempRoot(), 'test-chunk-' + Date.now()); // 有的电脑上 ffmpeg 写不进 %TEMP%
 fs.mkdirSync(TMP, { recursive: true });
 const ffmpeg = M.findFfmpeg();
 if (!ffmpeg) { console.log('[X] 找不到 ffmpeg：这一节要真跑一次切段。Windows 先运行 安装Whisper.cmd，其他系统装好 ffmpeg 并放进 PATH'); process.exit(1); }

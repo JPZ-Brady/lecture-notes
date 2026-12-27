@@ -321,10 +321,18 @@ function run(cmd, args, label, timeoutMs) {
   if (r.status !== 0) throw new Error(label + ' 执行失败（退出码 ' + r.status + '）');
   return secs;
 }
+/* 临时音频放在 whisper\tmp，不用系统临时目录：2026-12-27 实测，有的 Windows 电脑上 ffmpeg.exe 写不进 %TEMP%（Permission denied），
+   node 和 PowerShell 却能写。模型就在 whisper\ 里，whisper-cli 一定打得开这里的路径。没有 whisper 文件夹（whisper 装在别处）时才用系统临时目录。 */
+function tempRoot() {
+  if (!fs.existsSync(WHISPER_ROOT)) return os.tmpdir();
+  const dir = path.join(WHISPER_ROOT, 'tmp');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
 /* 临时文件统一放进一个目录，用完整个删掉；中途报错也会删。
    （以前删分段目录用的是 fs.unlinkSync，它删不掉目录，错误又被吞掉：105 分钟的录音每跑一次就留下约 200 MB。） */
 function withTempDir(prefix, fn) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const dir = fs.mkdtempSync(path.join(tempRoot(), prefix));
   try { return fn(dir); } finally {
     try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); } catch (e) {
       console.log('  ⚠ 临时目录没删掉，可以手动删：' + dir + '（' + e.message + '）');
@@ -956,14 +964,12 @@ function runDiarize(wav16k) {
   const { spawnSync } = require("child_process");
   const python = findPython();
   const script = path.join(ROOT, "tools", "diarize.py");
-  const outJson = path.join(require("os").tmpdir(), "diar_" + Date.now() + ".json");
+  const outJson = path.join(path.dirname(wav16k), "diar.json"); // 和音频在同一个临时文件夹里，一起删
   const r = spawnSync(python, [script, "--wav", wav16k, "--out", outJson], { stdio: QUIET_MODE ? "ignore" : "inherit" });
   if (!fs.existsSync(outJson)) {
     throw new Error("diarize.py 未产出结果（退出码 " + r.status + "）");
   }
-  const j = JSON.parse(fs.readFileSync(outJson, "utf8"));
-  try { fs.unlinkSync(outJson); } catch (e) {}
-  return j;
+  return JSON.parse(fs.readFileSync(outJson, "utf8"));
 }
 // 把 whisper 的 srt 段按时间重叠归到某位发言人；主讲（说得最多）标为“主讲”，其余标“其他人”
 function labelBySpeaker(srtSegs, diar) {
@@ -3556,7 +3562,7 @@ async function main() {
 module.exports = {
   WHISPER_ROOT, IN_DIR, OUT_DIR, AUDIO_DIR,
   findFfmpeg, findWhisperCli, findModels, findVadModel,
-  buildPromptFile, pickAudio, listInbox, run, wavDuration, buildMessages,
+  buildPromptFile, pickAudio, listInbox, run, tempRoot, wavDuration, buildMessages,
   analyzeWav, scoreText, nearlyEmpty, passesGate, MIN_CPM, THIN_GIVE_UP, decideProfiles, PROFILES,
   transcribeAudio, runAnalysis,
   srtTime, srtOf, normLine, dedupeBursts, hallucSpans, chunkAudio, CHUNK_SEC_DEFAULT, CHUNK_MIN_SEC, CHUNK_MAX_ATTEMPTS, BURST_WINDOW_SEC,

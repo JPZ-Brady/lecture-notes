@@ -63,7 +63,7 @@ miss.length ? no('主题缺失：' + miss.join(',')) : ok('六套主题齐全（
    ⚠ 2026-10-01：课件自测的项数**不再是固定值** —— 第①节改成遍历所有课程后，总分 = 固定项 + 11 × 有课件的课程数。
      所以这里不再钉数字，改成钉**口径**：「项数随课程数增加」。两项体检工具都这么写。
      旧的「43 项 / 43/43」已进下面 FORBID 黑名单，防止写回去。 */
-const NUM = { out: 41, tt: 79, chunk: 14, recover: 25, launchers: 6, guide: 12 };
+const NUM = { out: 41, tt: 79, chunk: 14, recover: 26, launchers: 6, guide: 12 };
 const MUST = [
   [NUM.out + ' 项', '产物体检项数'],
   [NUM.tt + ' 项', '课表自测项数'],

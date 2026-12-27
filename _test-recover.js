@@ -7,24 +7,26 @@
  *   ③ 长课分几段生成笔记，一段的 JSON 坏了要重试，其余已经付过钱的段不能丢。
  * 最后四项把整条流程真跑一遍（子进程里跑 make-notes.js），守住「重跑的是哪一份、付了几次钱」。
  *
- * 不联网、不跑 whisper：把 make-notes.js 复制到系统临时目录里跑，whisper 和 DeepSeek 都换成假的，
+ * 不联网、不跑 whisper：把 make-notes.js 复制到临时文件夹里跑，whisper 和 DeepSeek 都换成假的，
  * 不碰真实的 录音稿\ 日志\ 和 whisper\。需要 ffmpeg（切段是真切的）。
  * 用法：node _test-recover.js        （全绿退出码 0，有红退出码 1）
  */
 'use strict';
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const cp = require('child_process');
 const assert = require('assert');
 
-const ffmpeg = require('./make-notes.js').findFfmpeg();
+const { findFfmpeg, tempRoot } = require('./make-notes.js');
+const ffmpeg = findFfmpeg();
 if (!ffmpeg) { console.log('[X] 找不到 ffmpeg：Windows 先运行 安装Whisper.cmd，其他系统装好 ffmpeg 并放进 PATH'); process.exit(1); }
 
-const BOX = fs.mkdtempSync(path.join(os.tmpdir(), 'test-recover-'));
-const APP = path.join(BOX, 'app'), TMP = path.join(BOX, 'tmp'), PARTS = path.join(BOX, 'parts');
+const BOX = fs.realpathSync(fs.mkdtempSync(path.join(tempRoot(), 'test-recover-'))); // 真实路径：临时目录可能是个链接，node 的 __dirname 却是真实路径
+const APP = path.join(BOX, 'app'), PARTS = path.join(BOX, 'parts');
+const TMP = path.join(BOX, 'whisper', 'tmp'), SYS = path.join(BOX, 'systemp'); // 该用的临时目录、不该用的系统临时目录
 const mkfile = (p, body) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, body); };
-fs.mkdirSync(TMP);
+fs.mkdirSync(TMP, { recursive: true });
+fs.mkdirSync(SYS);
 mkfile(path.join(APP, 'make-notes.js'), fs.readFileSync(path.join(__dirname, 'make-notes.js')));
 mkfile(path.join(APP, 'config.json'), JSON.stringify({ ffmpeg: ffmpeg, chunkMinSec: 90, chunkSec: 60 })); // 超过 90 秒就分段，每段 60 秒
 mkfile(path.join(BOX, 'whisper', 'src', 'cpu', 'Release', 'whisper-cli.exe'), '');
@@ -32,7 +34,7 @@ for (const m of ['ggml-large-v3-turbo-q5_0.bin', 'ggml-base.en.bin']) { // 魔�
   mkfile(path.join(BOX, 'whisper', 'models', m), 'lmgg');
   fs.truncateSync(path.join(BOX, 'whisper', 'models', m), 9 * 1024 * 1024);
 }
-for (const k of ['TMPDIR', 'TEMP', 'TMP']) process.env[k] = TMP; // 从这里起，系统临时目录就是 TMP
+for (const k of ['TMPDIR', 'TEMP', 'TMP']) process.env[k] = SYS; // 从这里起，系统临时目录就是 SYS
 
 /* ---------- 假的 whisper：每次调用从 script 里取一个结果 ---------- */
 let script = null, calls = [];
@@ -78,7 +80,7 @@ async function check(name, fn) {
     console.log = realLog; fail++; console.log('[X] ' + name + '\n      ' + String(e.message).split('\n').join('\n      '));
   }
 }
-const left = () => fs.readdirSync(TMP);
+const left = () => fs.readdirSync(TMP).concat(fs.readdirSync(SYS));
 const speech = (seed, n) => Array.from({ length: n }, (x, i) => 'Sentence ' + seed + ' number ' + i + ' explains one more idea about topic ' + (i * 7 + 3) + '.').join(' ');
 const LOOP = 'I do not know how to read it. '.repeat(40).trim();
 const audio = (name, filter, sec) => {
@@ -104,6 +106,12 @@ const inFile = (f) => fs.readFileSync(path.join(IN, f), 'utf8');
     M.transcribeAudio(long, 'en', {});
     assert.strictEqual(calls.length, 3, '应该正好每段跑一次');
     assert.deepStrictEqual(left(), []);
+  });
+  await check('临时音频放在 whisper\\tmp，不进系统临时目录（有的电脑上 ffmpeg 写不进 %TEMP%）', () => {
+    const seen = [];
+    script = (c) => { seen.push([fs.readdirSync(TMP).length, fs.readdirSync(SYS).length]); return speech('c' + c.chunk, 20); };
+    M.transcribeAudio(short, 'en', {});
+    assert.deepStrictEqual(seen, [[1, 0]]);
   });
   await check('整段没声音、提前结束时，临时目录也是空的', () => {
     script = () => { throw new Error('不该调用 whisper'); };
