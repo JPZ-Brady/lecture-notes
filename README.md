@@ -4,11 +4,11 @@ English | [中文](README.zh-CN.md)
 
 [![checks](https://github.com/JPZ-Brady/lecture-notes/actions/workflows/checks.yml/badge.svg)](https://github.com/JPZ-Brady/lecture-notes/actions/workflows/checks.yml)
 
-An offline pipeline that turns English lecture recordings into structured Chinese study material:
-transcript, bilingual summary, notes, glossary, mind map, Q&A cards and to-do items, all
-cross-checked against the lecture slides. It was built for my own MSc lectures; this repository
-contains the code only, not the lecture material. The UI, documentation and code comments are in
-Chinese.
+A pipeline that turns English lecture recordings into structured Chinese study material: transcript,
+bilingual summary, notes, glossary, mind map, Q&A cards and to-do items, all cross-checked against the
+lecture slides. Transcription runs locally; the notes are written by an LLM API from the transcript text.
+It was built for my own MSc lectures; this repository contains the code only, not the lecture material.
+The UI, documentation and code comments are in Chinese.
 
 <p align="center"><img src="docs/notes-page.png" width="760" alt="Generated notes page: navigation for key points, structured notes, bilingual sentences, glossary, mind map, review questions and to-dos"></p>
 
@@ -44,10 +44,12 @@ slides (.pdf/.pptx) ──► import-slides.js / read-slides.js ──┤  check
 - `sync-fsrs.js`: writes the generated cards to `../English Learning/notes-cards.js`, so the two
   projects are expected to sit side by side under those folder names.
 - `_test-*.js`, `_verify-*.js`: tests and output checks. CI runs the ones that need no private
-  data on every pull request: the long-audio chunking self-test, a check that the offline sample
-  never reaches the study deck, the user-guide and launcher checks, and the 41 structure checks on a notes page rendered from the built-in sample
-  (`make-notes.js --mock`). `_verify-slides.js` and `_verify-transcript.js` need your own slides
-  and transcripts.
+  data on every pull request: the long-audio chunking self-test, a failure self-test with a fake
+  whisper and a fake LLM (temporary files are removed, an empty transcript does not pass as good, one
+  malformed reply does not lose the other parts of a long lecture), a check that the offline sample
+  never reaches the study deck, the user-guide and launcher checks, and the 41 structure checks on a
+  notes page rendered from the built-in sample (`make-notes.js --mock`). `_verify-slides.js` and
+  `_verify-transcript.js` need your own slides and transcripts.
 
 ## Quick start
 

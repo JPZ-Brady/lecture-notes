@@ -21,6 +21,8 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
       - name: Long-audio chunking self-test
         run: node _test-chunk.js
+      - name: Failure self-test (temp files, empty transcripts, malformed model output)
+        run: node _test-recover.js
       - name: User guide and manual checks
         run: node _verify-guide.js
       - name: Windows launchers (ASCII, CRLF, referenced scripts exist)

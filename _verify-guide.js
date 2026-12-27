@@ -63,11 +63,12 @@ miss.length ? no('主题缺失：' + miss.join(',')) : ok('六套主题齐全（
    ⚠ 2026-10-01：课件自测的项数**不再是固定值** —— 第①节改成遍历所有课程后，总分 = 固定项 + 11 × 有课件的课程数。
      所以这里不再钉数字，改成钉**口径**：「项数随课程数增加」。两项体检工具都这么写。
      旧的「43 项 / 43/43」已进下面 FORBID 黑名单，防止写回去。 */
-const NUM = { out: 41, tt: 79, chunk: 14, launchers: 6, guide: 12 };
+const NUM = { out: 41, tt: 79, chunk: 14, recover: 25, launchers: 6, guide: 12 };
 const MUST = [
   [NUM.out + ' 项', '产物体检项数'],
   [NUM.tt + ' 项', '课表自测项数'],
   [NUM.chunk + ' 项', '长音频分段转写自测项数'],
+  ['出错处理自测（' + NUM.recover + ' 项', '出错处理自测项数'],
   ['项数随课程数增加', '课件自测项数是动态的口径（不再写死数字）'],
   ['13 门模块 + 29 个固定课时', '课表规模'],
   ['_verify-transcript.js', '转写稿质检工具'],
@@ -75,6 +76,7 @@ const MUST = [
   ['rematch-excluded.js', '排除清单重匹配工具'],
   ['_verify-slides.js', '课件管线自测工具'],
   ['_test-chunk.js', '长音频分段转写自测工具'],
+  ['_test-recover.js', '出错处理自测工具'],
   ['_verify-guide.js', '本工具自身'],
   ['上课日期', '日期口径说明'],
   ['分离不可靠', '发言人分离结论'],
@@ -128,6 +130,7 @@ if (!fs.existsSync(MP)) {
     [NUM.out + '/' + NUM.out, '产物体检 41/41'],
     [NUM.tt + '/' + NUM.tt, '课表自测 ' + NUM.tt + '/' + NUM.tt],
     [NUM.chunk + '/' + NUM.chunk, '分段转写自测 ' + NUM.chunk + '/' + NUM.chunk],
+    [NUM.recover + '/' + NUM.recover, '出错处理自测 ' + NUM.recover + '/' + NUM.recover],
     ['全部通过」（项数随课程数增加）', '课件自测：口径一致（动态项数）'],
     [NUM.guide + ' 项全过', '本工具自身项数'],
     [NUM.launchers + '/' + NUM.launchers, '启动器 6/6'],
